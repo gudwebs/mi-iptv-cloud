@@ -1,0 +1,62 @@
+name: Actualizar Listas M3U y EPG
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * *' # Se ejecuta diario a las 06:00 UTC (00:00 hora centro de México)
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build_and_deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Descargar tu repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js 20 y Python 3
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Instalar aiohttp y clonar iptv-org/epg en la nube
+        run: |
+          pip install aiohttp
+          git clone --depth 1 -b master https://github.com/iptv-org/epg.git epg_repo
+          cd epg_repo && npm install --no-audit --no-fund
+
+      - name: Depurar M3U y crear channels.xml filtrado
+        env:
+          BASE_URL_PAGES: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+        run: python scripts/construir.py
+
+      - name: Generar guía EPG comprimida (guide.xml.gz)
+        run: |
+          cd epg_repo
+          npm run grab -- \
+            --channels=../channels.xml \
+            --output=../public/guide.xml \
+            --days=2 \
+            --maxConnections=5 \
+            --gzip
+          test -f ../public/guide.xml.gz || gzip -kf ../public/guide.xml
+          rm -f ../public/guide.xml
+
+      - name: Subir artefacto a GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      - name: Publicar URLs HTTPS
+        id: deployment
+        uses: actions/deploy-pages@v4
